@@ -101,6 +101,33 @@ test('guild reset clears all users and keeps other guilds untouched', () => {
         .find(row => row.userId === 'user-h').totalMs, 120000);
 });
 
+test('tracked correction reactions persist and remove for the same message and user', () => {
+    store.addCorrectionReaction({
+        guildId: 'guild-a',
+        channelId: 'correction-room',
+        messageId: 'message-a',
+        userId: 'user-a',
+        emoji: '✅',
+        createdAt: 12345
+    });
+    store.addCorrectionReaction({
+        guildId: 'guild-a',
+        channelId: 'correction-room',
+        messageId: 'message-a',
+        userId: 'user-a',
+        emoji: '👍',
+        createdAt: 12346
+    });
+    assert.equal(store.getCorrectionReactions('guild-a').length, 1);
+    store.removeCorrectionReaction({
+        guildId: 'guild-a',
+        channelId: 'correction-room',
+        messageId: 'message-a',
+        userId: 'user-a'
+    });
+    assert.equal(store.getCorrectionReactions('guild-a').length, 0);
+});
+
 test('legacy v1 balances and active sessions are migrated without loss', () => {
     const legacyPath = path.join(directory, 'legacy.json');
     fs.writeFileSync(legacyPath, JSON.stringify({
@@ -129,12 +156,12 @@ test('legacy v1 balances and active sessions are migrated without loss', () => {
     assert.equal(migrated.session.department, 'acceptance');
     assert.equal(migrated.total.department, 'legacy');
     assert.equal(migrated.total.totalMs, 90000);
-    assert.equal(JSON.parse(fs.readFileSync(legacyPath, 'utf8')).version, 2);
+    assert.equal(JSON.parse(fs.readFileSync(legacyPath, 'utf8')).version, 3);
 });
 
 test('state is written to disk', () => {
     const stored = JSON.parse(fs.readFileSync(process.env.BOT_DATA_PATH, 'utf8'));
-    assert.equal(stored.version, 2);
+    assert.equal(stored.version, 3);
     assert.ok(Array.isArray(stored.records));
     assert.ok(Array.isArray(stored.audit));
 });

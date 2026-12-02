@@ -16,6 +16,7 @@ const {
 } = require('discord.js');
 const store = require('./session-store');
 const { buildAuditSummaryRows } = require('./audit-report');
+const { buildCorrectionAuditRows, parseAuditDate } = require('./correction-audit');
 const { hasMinimumRole, parseKickCommand } = require('./kick-command');
 const { chunkUserIds, formatRoleMentionMessage, hasAllowedRole } = require('./role-mentions');
 
@@ -24,6 +25,7 @@ const client = new Client({
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMembers,
         GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.GuildMessageReactions,
         GatewayIntentBits.MessageContent
     ]
 });
@@ -39,6 +41,12 @@ const ROLE_PING_TARGET_ID = '1556531003416379402';
 const ROLE_PING_ALLOWED_ROLE_IDS = [
     '1556552357171560508',
     '1556552384820412436'
+];
+const CORRECTION_CHANNEL_ID = '1528459962148192447';
+const CORRECTION_AUTHORIZED_ROLE_IDS = [
+    '1526269093370663124',
+    MANAGER_ROLE_ID,
+    OPERATIONS_MANAGER_ROLE_ID
 ];
 const ALLOWED_CHANNEL_IDS = new Set([
     '1568312683218862180',
@@ -175,7 +183,19 @@ function buildCommands() {
         new SlashCommandBuilder()
             .setName('mention-role')
             .setDescription('إرسال منشن لجميع أعضاء رتبة مركز العمليات بعد التأكيد')
+            .setDefaultMemberPermissions(null),
+        new SlashCommandBuilder()
+            .setName('correction-audit')
+            .setDescription('جرد تصحيحات المسؤولين في روم قبول السيناريوهات')
             .setDefaultMemberPermissions(null)
+            .addStringOption(option => option
+                .setName('start-date')
+                .setDescription('تاريخ البداية بتنسيق YYYY-MM-DD')
+                .setRequired(true))
+            .addStringOption(option => option
+                .setName('end-date')
+                .setDescription('تاريخ النهاية بتنسيق YYYY-MM-DD')
+                .setRequired(true))
     ].map(command => command.toJSON());
 }
 
@@ -446,6 +466,72 @@ async function handleActiveStaff(interaction) {
         return `• <@${session.userId}> — **${department?.label ?? session.department}** — ${formatDuration(elapsed)}`;
     });
     await replyWithLines(interaction, lines, 'لا يوجد مسؤولون مسجلون حاليًا في النطاق المحدد.');
+}
+
+async function handleCorrectionAudit(interaction) {
+    if (!hasAdminPermissions(interaction.member)) {
+        return interaction.editReply('❌ هذا الأمر يتطلب رتبة المدير أو صلاحية Administrator.');
+    }
+
+    const startText = interaction.options.getString('start-date', true);
+    const endText = interaction.options.getString('end-date', true);
+    const startMs = parseAuditDate(startText, false);
+    const endMs = parseAuditDate(endText, true);
+    if (startMs === null || endMs === null) {
+        return interaction.editReply('❌ أدخل التاريخ بالتنسيق الصحيح YYYY-MM-DD، مثال: 2026-12-01.');
+    }
+    if (startMs > endMs) {
+        return interaction.editReply('❌ تاريخ البداية يجب أن يكون قبل تاريخ النهاية أو يساويه.');
+    }
+
+    const rows = buildCorrectionAuditRows({
+        reactions: store.getCorrectionReactions(interaction.guildId),
+        startMs,
+        endMs,
+        getDisplayName: userId => interaction.guild.members.cache.get(userId)?.displayName ?? `<@${userId}>`
+    });
+
+    const embeds = [];
+    for (let offset = 0; offset < rows.length; offset += 10) {
+        const chunk = rows.slice(offset, offset + 10);
+        const embed = new EmbedBuilder()
+            .setColor(0x2b2d31)
+            .setTitle('📊 تقرير تصحيحات المسؤولين')
+            .setDescription(
+                `الروم المعتمد: <#${CORRECTION_CHANNEL_ID}>\n` +
+                `الفترة: ${startText} إلى ${endText} (توقيت الرياض UTC+3)\n` +
+                `الترتيب من الأعلى تصحيحًا إلى الأقل.`
+            );
+        chunk.forEach((row, index) => {
+            embed.addFields({
+                name: `${offset + index + 1}. ${row.displayName}`,
+                value: `المسؤول: <@${row.userId}>\nعدد الرسائل التي تفاعل معها: **${row.messageCount}**\nإجمالي التصحيحات: **${row.corrections}**`,
+                inline: false
+            });
+        });
+        embed.setFooter({
+            text: 'يُحتسب رياكشن مسؤول واحد لكل رسالة؛ يتم الاعتماد على وقت رصد البوت لوضع الرياكشن.'
+        });
+        embeds.push(embed);
+    }
+
+    if (!embeds.length) {
+        embeds.push(new EmbedBuilder()
+            .setColor(0x2b2d31)
+            .setTitle('📊 تقرير تصحيحات المسؤولين')
+            .setDescription(
+                `الروم المعتمد: <#${CORRECTION_CHANNEL_ID}>\n` +
+                `الفترة: ${startText} إلى ${endText} (توقيت الرياض UTC+3)\n` +
+                'لا توجد تصحيحات مسجلة ضمن الفترة المحددة.\n\n' +
+                'ملاحظة: لا يمكن لـ Discord API توفير تاريخ وضع كل رياكشن مسبقًا بدقة. ' +
+                'يعتمد التقرير فقط على تفاعلات رصدها البوت منذ بدء تشغيله وتفعيله، وما زالت نشطة.'
+            ));
+    }
+
+    await interaction.editReply({ embeds: embeds.slice(0, 10) });
+    for (const embed of embeds.slice(10)) {
+        await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
+    }
 }
 
 async function handleAuditReport(interaction) {
@@ -739,6 +825,62 @@ client.once('clientReady', async () => {
 client.on('messageCreate', handleTextAttendance);
 client.on('messageCreate', handleKickCommand);
 
+async function isAuthorizedCorrectionMember(guild, userId) {
+    if (!guild) return false;
+    try {
+        const member = await guild.members.fetch(userId);
+        return CORRECTION_AUTHORIZED_ROLE_IDS.some(roleId => hasRole(member, roleId));
+    } catch (error) {
+        console.error('Could not verify correction auditor member:', error);
+        return false;
+    }
+}
+
+client.on('messageReactionAdd', async (reaction, user) => {
+    try {
+        if (reaction.partial) await reaction.fetch();
+        if (reaction.message.channelId !== CORRECTION_CHANNEL_ID || user.bot) return;
+        if (!await isAuthorizedCorrectionMember(reaction.message.guild, user.id)) return;
+
+        store.addCorrectionReaction({
+            guildId: reaction.message.guildId,
+            channelId: reaction.message.channelId,
+            messageId: reaction.message.id,
+            userId: user.id,
+            emoji: reaction.emoji.toString(),
+            createdAt: Date.now()
+        });
+    } catch (error) {
+        console.error('Could not record correction reaction:', error);
+    }
+});
+
+client.on('messageReactionRemove', async (reaction, user) => {
+    try {
+        if (reaction.partial) await reaction.fetch();
+        if (reaction.message.channelId !== CORRECTION_CHANNEL_ID || user.bot) return;
+
+        let userStillReacted = false;
+        for (const remainingReaction of reaction.message.reactions.cache.values()) {
+            const users = await remainingReaction.users.fetch();
+            if (users.has(user.id)) {
+                userStillReacted = true;
+                break;
+            }
+        }
+        if (!userStillReacted) {
+            store.removeCorrectionReaction({
+                guildId: reaction.message.guildId,
+                channelId: reaction.message.channelId,
+                messageId: reaction.message.id,
+                userId: user.id
+            });
+        }
+    } catch (error) {
+        console.error('Could not remove correction reaction:', error);
+    }
+});
+
 client.on('interactionCreate', async interaction => {
     try {
         if (interaction.isButton() && interaction.customId.startsWith('role_ping:')) {
@@ -755,12 +897,16 @@ client.on('interactionCreate', async interaction => {
             const allowedChannel = commandName === 'mention-role' ||
                 (commandName === 'manage-roles'
                     ? interaction.channelId === ROLE_MANAGEMENT_CHANNEL_ID
-                    : ALLOWED_CHANNEL_IDS.has(interaction.channelId));
+                    : commandName === 'correction-audit'
+                        ? interaction.channelId === CORRECTION_CHANNEL_ID
+                        : ALLOWED_CHANNEL_IDS.has(interaction.channelId));
             if (!allowedChannel) {
                 return interaction.editReply(
                     commandName === 'manage-roles'
                         ? '❌ أمر إدارة الرتب متاح فقط في روم إعطاء الرتب.'
-                        : '❌ أوامر البوت متاحة فقط في القناتين المخصصتين.'
+                        : commandName === 'correction-audit'
+                            ? '❌ أمر جرد التصحيحات متاح فقط في روم قبول السيناريوهات.'
+                            : '❌ أوامر البوت متاحة فقط في القناتين المخصصتين.'
                 );
             }
 
@@ -778,6 +924,9 @@ client.on('interactionCreate', async interaction => {
             }
             if (commandName === 'mention-role') {
                 return await handleRoleMentionCommand(interaction);
+            }
+            if (commandName === 'correction-audit') {
+                return await handleCorrectionAudit(interaction);
             }
             return interaction.editReply('هذا الأمر غير مدعوم.');
         }

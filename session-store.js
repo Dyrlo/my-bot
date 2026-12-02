@@ -17,7 +17,7 @@ const DEPARTMENT_KEYS_BY_LABEL = Object.fromEntries(
 let migratedLegacyData = false;
 
 function makeEmptyState() {
-    return { version: 2, sessions: {}, totals: {}, records: [], audit: [] };
+    return { version: 3, sessions: {}, totals: {}, records: [], audit: [], correctionReactions: [] };
 }
 
 function migrateLegacyState(legacy) {
@@ -43,12 +43,18 @@ function loadState() {
             migratedLegacyData = true;
             return migrateLegacyState(loaded);
         }
+        if (loaded.version === 2) {
+            loaded.version = 3;
+            loaded.correctionReactions = [];
+            return loaded;
+        }
         if (
-            loaded.version !== 2 ||
+            loaded.version !== 3 ||
             !loaded.sessions ||
             !loaded.totals ||
             !Array.isArray(loaded.records) ||
-            !Array.isArray(loaded.audit)
+            !Array.isArray(loaded.audit) ||
+            !Array.isArray(loaded.correctionReactions)
         ) {
             throw new Error('Unsupported or invalid session data format.');
         }
@@ -104,6 +110,45 @@ function appendAudit({ guildId, userId = null, department = null, action, amount
         details,
         createdAt: Date.now()
     });
+}
+
+function addCorrectionReaction({ guildId, channelId, messageId, userId, emoji, createdAt }) {
+    const key = `${guildId}:${channelId}:${messageId}:${userId}`;
+    persistMutation(
+        () => {
+            const existing = state.correctionReactions.find(reaction =>
+                reaction.key === key
+            );
+            if (existing) return;
+            state.correctionReactions.push({
+                key,
+                guildId,
+                channelId,
+                messageId,
+                userId,
+                emoji,
+                createdAt
+            });
+        },
+        () => {}
+    );
+}
+
+function removeCorrectionReaction({ guildId, channelId, messageId, userId }) {
+    const key = `${guildId}:${channelId}:${messageId}:${userId}`;
+    const previousReactions = state.correctionReactions;
+    persistMutation(
+        () => {
+            state.correctionReactions = state.correctionReactions.filter(reaction =>
+                reaction.key !== key
+            );
+        },
+        () => { state.correctionReactions = previousReactions; }
+    );
+}
+
+function getCorrectionReactions(guildId) {
+    return state.correctionReactions.filter(reaction => reaction.guildId === guildId);
 }
 
 function recordAction({ guildId, userId = null, department = null, action, amountMs = null, actorId, details = '' }) {
@@ -355,16 +400,19 @@ function resetGuild(guildId, actorId) {
 }
 
 module.exports = {
+    addCorrectionReaction,
     adjustMinutes,
     adjustTime,
     cancelSession,
     finishSession,
     getActiveSessions: getSessions,
     getAuditEvents,
+    getCorrectionReactions,
     getDepartmentTotals,
     getRecords,
     getSession,
     getUserState,
+    removeCorrectionReaction,
     recordAction,
     resetDepartment,
     resetGuild,
