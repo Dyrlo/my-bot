@@ -21,6 +21,104 @@ npm start
 
 عند بدء التشغيل، يتحقق البوت من `CLIENT_ID`، ويحذف الأوامر العامة القديمة، ثم يسجّل أوامر الخادم مع إتاحتها افتراضيًا لأعضاء الخادم (`default_member_permissions: null`). تُحفظ الجلسات والأرصدة وسجلات الحضور والإجراءات في `data/sessions.json`. تُرقّى البيانات القديمة تلقائيًا، وتُحفظ أرصدتها التي لا يمكن نسبتها إلى قسم تحت «رصيد سابق غير مصنف». يمكن تغيير مسار الملف عبر `BOT_DATA_PATH`.
 
+## تشغيل البوت على خادم سحابي
+
+لإبقاء البوت يعمل بعد إغلاق جهازك، شغّله على خادم سحابي يعمل باستمرار. إعداد Docker أدناه يعيد تشغيل الحاوية عند توقفها أو إعادة تشغيل الخادم، ويحفظ البيانات في `data/sessions.json` على قرص الخادم.
+
+يمكن استخدام خادم ضمن عرض Oracle Cloud Always Free إذا كان متاحًا في منطقتك وحسابك. اختر موارد موسومة **Always Free** فقط؛ تذكر Oracle أن التحقق عند التسجيل قد يتطلب بطاقة، ولا تُخصم رسوم ما لم تقم بالترقية إلى حساب مدفوع. العرض المجاني لا يضمن توفر سعة في كل منطقة، وليس ضمان تشغيل بمستوى خدمة مدفوع. راجع [شروط Oracle Free Tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm) قبل إنشاء الخادم.
+
+الخادم الحالي يعمل بـ **Oracle Linux 9**؛ اسم مستخدم SSH الافتراضي له هو `opc` وليس `ubuntu`. استخدم `ORACLE_USER=opc`. مسار التطبيق هو `~/my-bot` (`/home/opc/my-bot`).
+
+1. اتصل بالخادم بعنوانه العام باستخدام المستخدم `opc`.
+2. ثبّت Docker وGit على Oracle Linux 9:
+
+   ```bash
+   sudo dnf -y install dnf-plugins-core git
+   sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+   sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+   sudo systemctl enable --now docker
+   ```
+
+3. أنشئ مسار النشر واستنسخ المشروع:
+
+   ```bash
+   sudo mkdir -p /home/opc/my-bot
+   sudo chown opc:opc /home/opc/my-bot
+   git clone https://github.com/Dyrlo/my-bot.git /home/opc/my-bot
+   cd /home/opc/my-bot
+   cp .env.example .env
+   chmod 600 .env
+   nano .env
+   ```
+
+   أدخل `DISCORD_TOKEN` و`CLIENT_ID` في `.env` ولا ترفع هذا الملف إلى GitHub.
+4. شغّل البوت:
+
+   ```bash
+   sudo docker compose up -d --build
+   sudo docker compose logs -f
+   ```
+
+   أوقف عرض السجلات بـ `Ctrl+C`؛ سيبقى البوت يعمل. تحقق لاحقًا من حالته باستخدام `sudo docker compose ps`.
+5. لنشر تحديث بعد رفعه إلى GitHub:
+
+   ```bash
+   git pull
+   sudo docker compose up -d --build
+   ```
+
+## النشر التلقائي من GitHub إلى Oracle
+
+يعمل Workflow الموجود في `.github/workflows/deploy-oracle.yml` عند الدفع إلى فرع `main` أو عند تشغيله يدويًا من تبويب **Actions** في GitHub.
+
+أضف الأسرار التالية في مستودع GitHub تحت **Settings > Secrets and variables > Actions > Repository secrets**:
+
+- `ORACLE_HOST`: عنوان IP العام للخادم.
+- `ORACLE_USER`: اسم مستخدم الخادم؛ لهذا الخادم `opc`.
+- `ORACLE_SSH_KEY`: المفتاح الخاص المرتبط بمفتاح SSH العام المعتمد على الخادم.
+
+ينقل الـ Workflow الملفات إلى `~/my-bot` باستخدام `rsync`، مع استثناء `node_modules/` و`data/sessions.json` و`.env` و`.git/`. ثم يثبت Node.js 22 وPM2 للمستخدم `opc` عند الحاجة، ويثبت اعتماديات الإنتاج ويعيد تشغيل عملية `my-bot` عبر PM2. يتطلب وجود `~/my-bot/.env` على الخادم؛ لا ترفع هذا الملف إلى GitHub. لا يستخدم سر `ORACLE_APP_DIR`؛ يمكن إبقاؤه في GitHub دون تأثير.
+
+يجب أن يطابق المفتاح الخاص في `ORACLE_SSH_KEY` المفتاح العام الموجود في `/home/opc/.ssh/authorized_keys`. السر يجب أن يحتوي نص المفتاح الخاص كاملًا، وليس مسار الملف ولا ملف `.pub`، وأن يكون غير مشفر بعبارة مرور. لا تعرض المفتاح الخاص في السجلات أو المحادثات.
+
+إذا ظهر `Permission denied (publickey)`:
+
+1. على جهازك، استخرج المفتاح العام من ملف المفتاح الخاص دون مشاركة المفتاح الخاص:
+
+   ```powershell
+   $key = 'C:\path\to\ssh-key-2026-12-24.key'
+   $publicKey = Join-Path $env:TEMP 'oracle-public-key.pub'
+   ssh-keygen -y -f $key | Set-Content -Encoding Ascii $publicKey
+   if ($LASTEXITCODE -ne 0) { throw 'Could not derive the public key.' }
+   ssh-keygen -lf $publicKey
+   ```
+
+   استبدل المسار بموقع الملف على جهازك. يعرض الأمر بصمة المفتاح العام، لا المفتاح الخاص. عبر اتصال Console في Oracle Cloud، قارنها بنتيجة `ssh-keygen -lf /home/opc/.ssh/authorized_keys`. إذا لم تتطابق أي بصمة، أضف المفتاح العام الناتج من `$publicKey` كسطر جديد في `authorized_keys`؛ لا تستبدل المفاتيح الأخرى.
+2. على الخادم، أصلح المالك والصلاحيات:
+
+   ```bash
+   sudo install -d -o opc -g opc -m 700 /home/opc/.ssh
+   sudo nano /home/opc/.ssh/authorized_keys
+   sudo chown -R opc:opc /home/opc/.ssh
+   sudo chmod 700 /home/opc/.ssh
+   sudo chmod 600 /home/opc/.ssh/authorized_keys
+   ```
+
+   أضف في `nano` السطر العام الناتج كسطر جديد، واحفظ الملف دون حذف المفاتيح الموجودة.
+3. إذا رفض OpenSSH ملف المفتاح المحلي بسبب صلاحيات Windows، اضبط ACL ثم اختبر الاتصال. هذا يؤثر على الاتصال من جهازك فقط؛ لا يغيّر سر GitHub:
+
+   ```powershell
+   $key = 'C:\path\to\ssh-key-2026-12-24.key'
+   $principal = whoami
+   icacls $key /inheritance:r
+   icacls $key /grant:r "$($principal):(R)"
+   ssh -i $key -o IdentitiesOnly=yes opc@YOUR_ORACLE_HOST
+   ```
+
+   استبدل `YOUR_ORACLE_HOST` بعنوان الخادم.
+
+تأكد أيضًا أن `ORACLE_USER` هو `opc` وأن `ORACLE_SSH_KEY` يحتوي المفتاح الخاص المقابل، بما في ذلك سطرا `BEGIN` و`END`. ملف `data/sessions.json` المحلي غير مرفوع إلى GitHub؛ انسخه بأمان إلى `~/my-bot/data/sessions.json` قبل أول نشر للحفاظ على السجلات. المزامنة تستثني هذا الملف حتى لا تستبدله بالتحديثات. لا تستبدل ملف جلسات موجودًا على الخادم قبل أخذ نسخة احتياطية. ملف `deploy.bat` يرفع التغييرات إلى GitHub فقط.
+
 تُنفّذ جميع الأوامر وتفاعلات قائمة تسجيل الدخول في القناتين `1568312683218862180` و`1568310794251141240` فقط. المحاولات من القنوات الأخرى لا تُنفّذ وتظهر لصاحبها رسالة خاصة.
 
 في روم كوبي شاينل `1556768144171737198`، اكتب `دخول` أو `خروج` لنشر رسالة عامة توضح من استلم الخدمة أو غادرها، مع تفاعل ✅. هذا النظام منفصل تمامًا عن أوامر `/login` و`/logout`؛ لا يتحقق من الرتب، ولا ينشئ جلسة أو يسجل أو يحسب وقتًا. يتطلب استقبال هذه الكلمات تفعيل **Message Content Intent** للبوت في Discord Developer Portal؛ كما يجب أن يمتلك البوت صلاحية قراءة الرسائل وإرسالها وإضافة التفاعلات في الروم.

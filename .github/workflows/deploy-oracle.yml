@@ -1,0 +1,176 @@
+name: Deploy to Oracle Cloud
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oracle-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
+          : "${ORACLE_SSH_KEY:?Missing GitHub secret ORACLE_SSH_KEY}"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$ORACLE_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/oracle_key"
+          chmod 600 "$HOME/.ssh/oracle_key"
+          ssh-keyscan -H "$ORACLE_HOST" >> "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Verify remote configuration
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
+          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          ssh -i "$HOME/.ssh/oracle_key" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            "$ORACLE_USER@$ORACLE_HOST" \
+            'set -eu
+             app_dir="$HOME/my-bot"
+             if [ ! -f "$app_dir/.env" ]; then
+               echo "Missing $app_dir/.env; configure the bot before deploying."
+               exit 1
+             fi
+             mkdir -p "$app_dir/data"
+             chmod 600 "$app_dir/.env"'
+
+      - name: Synchronize application files
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
+          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          rsync -az \
+            --exclude='node_modules/' \
+            --exclude='/data/sessions.json' \
+            --exclude='/.env' \
+            --exclude='/.git/' \
+            -e "ssh -i $HOME/.ssh/oracle_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            ./ "$ORACLE_USER@$ORACLE_HOST:~/my-bot/"
+
+      - name: Install runtime and restart bot
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
+          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          ssh -i "$HOME/.ssh/oracle_key" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          app_dir="$HOME/my-bot"
+          export PATH="$HOME/.local/node/bin:$HOME/.npm-global/bin:$PATH"
+          node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+
+          if [ "$node_major" -lt 20 ]; then
+            case "$(uname -m)" in
+              x86_64) node_arch=x64 ;;
+              aarch64|arm64) node_arch=arm64 ;;
+              *)
+                echo "Unsupported server architecture: $(uname -m)"
+                exit 1
+                ;;
+            esac
+
+            base_url=https://nodejs.org/dist/latest-v22.x
+            temp_dir="$(mktemp -d)"
+            trap 'rm -rf "$temp_dir"' EXIT
+            curl --fail --silent --show-error --location \
+              "$base_url/SHASUMS256.txt" -o "$temp_dir/SHASUMS256.txt"
+            archive="$(awk -v suffix="-linux-$node_arch.tar.xz" \
+              '$2 ~ /^node-v/ && substr($2, length($2) - length(suffix) + 1) == suffix { print $2; exit }' \
+              "$temp_dir/SHASUMS256.txt")"
+            checksum="$(awk -v name="$archive" '$2 == name { print $1; exit }' \
+              "$temp_dir/SHASUMS256.txt")"
+            if [ -z "$archive" ] || [ -z "$checksum" ]; then
+              echo "Could not find a verified Node.js 22 archive for $node_arch."
+              exit 1
+            fi
+
+            curl --fail --silent --show-error --location \
+              "$base_url/$archive" -o "$temp_dir/$archive"
+            printf '%s  %s\n' "$checksum" "$temp_dir/$archive" | sha256sum --check
+            node_version="${archive#node-}"
+            node_version="${node_version%-linux-$node_arch.tar.xz}"
+            node_dir="$HOME/.local/$node_version"
+            mkdir -p "$HOME/.local"
+            if [ ! -x "$node_dir/bin/node" ]; then
+              mkdir -p "$node_dir"
+              tar -xJf "$temp_dir/$archive" -C "$node_dir" --strip-components=1
+            fi
+            ln -sfnT "$node_dir" "$HOME/.local/node"
+            export PATH="$HOME/.local/node/bin:$PATH"
+          fi
+
+          if ! command -v npm >/dev/null 2>&1; then
+            echo "npm is unavailable after installing Node.js."
+            exit 1
+          fi
+
+          export PATH="$HOME/.npm-global/bin:$PATH"
+          if ! command -v pm2 >/dev/null 2>&1; then
+            npm install --global --prefix "$HOME/.npm-global" pm2
+          fi
+
+          if [ ! -f "$app_dir/.env" ]; then
+            echo "Missing $app_dir/.env; configure the bot before deploying."
+            exit 1
+          fi
+          mkdir -p "$app_dir/data"
+          chmod 600 "$app_dir/.env"
+          if [ -f "$app_dir/data/sessions.json" ]; then
+            chmod 600 "$app_dir/data/sessions.json"
+          fi
+
+          cd "$app_dir"
+          npm ci --omit=dev --no-audit --no-fund
+
+          if pm2 describe my-bot >/dev/null 2>&1; then
+            pm2 reload my-bot --update-env
+          else
+            pm2 start npm --name my-bot -- start
+          fi
+          pm2 save
+          sudo env "PATH=$PATH" "$(command -v pm2)" startup systemd -u "$USER" --hp "$HOME"
+          sudo systemctl enable "pm2-$USER.service"
+          pm2 status
+          pm2 jlist | node -e '
+            let output = "";
+            process.stdin.on("data", chunk => output += chunk);
+            process.stdin.on("end", () => {
+              const app = JSON.parse(output).find(process => process.name === "my-bot");
+              if (!app || app.pm2_env.status !== "online") {
+                console.error("my-bot is not online in PM2.");
+                process.exit(1);
+              }
+            });
+          '
+          REMOTE
