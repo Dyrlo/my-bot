@@ -27,9 +27,9 @@ npm start
 
 يمكن استخدام خادم ضمن عرض Oracle Cloud Always Free إذا كان متاحًا في منطقتك وحسابك. اختر موارد موسومة **Always Free** فقط؛ تذكر Oracle أن التحقق عند التسجيل قد يتطلب بطاقة، ولا تُخصم رسوم ما لم تقم بالترقية إلى حساب مدفوع. العرض المجاني لا يضمن توفر سعة في كل منطقة، وليس ضمان تشغيل بمستوى خدمة مدفوع. راجع [شروط Oracle Free Tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm) قبل إنشاء الخادم.
 
-الخادم الحالي يعمل بـ **Oracle Linux 9**؛ اسم مستخدم SSH الافتراضي له هو `opc` وليس `ubuntu`. استخدم `ORACLE_USER=opc`. مسار التطبيق هو `~/my-bot` (`/home/opc/my-bot`).
+مسار النشر المعتمد في GitHub Actions هو `/home/ubuntu/my-bot`، ويجب أن يكون مستخدم SSH هو `ubuntu`. الخطوات التالية بديل يدوي عبر Docker على خادم Oracle Linux 9، حيث يكون مستخدم SSH عادةً `opc`؛ لا تغيّر إعدادات Workflow المذكورة لاحقًا.
 
-1. اتصل بالخادم بعنوانه العام باستخدام المستخدم `opc`.
+1. اتصل بخادم Oracle Linux 9 بعنوانه العام باستخدام المستخدم `opc`.
 2. ثبّت Docker وGit على Oracle Linux 9:
 
    ```bash
@@ -69,55 +69,56 @@ npm start
 
 ## النشر التلقائي من GitHub إلى Oracle
 
-يعمل Workflow الموجود في `.github/workflows/deploy-oracle.yml` عند الدفع إلى فرع `main` أو عند تشغيله يدويًا من تبويب **Actions** في GitHub.
+يعمل Workflow الموجود في `.github/workflows/deploy-oracle.yml` عند الدفع إلى فرع `main` أو عند تشغيله يدويًا من تبويب **Actions** في GitHub. يزامن الملفات إلى `/home/ubuntu/my-bot`، مع استثناء `node_modules/` و`data/sessions.json` و`.env` و`.git/`.
 
 أضف الأسرار التالية في مستودع GitHub تحت **Settings > Secrets and variables > Actions > Repository secrets**:
 
 - `ORACLE_HOST`: عنوان IP العام للخادم.
-- `ORACLE_USER`: اسم مستخدم الخادم؛ لهذا الخادم `opc`.
+- `ORACLE_USER`: يجب أن تكون قيمته `ubuntu`.
+- `ORACLE_APP_DIR`: يجب أن تكون قيمته `/home/ubuntu/my-bot`.
 - `ORACLE_SSH_KEY`: المفتاح الخاص المرتبط بمفتاح SSH العام المعتمد على الخادم.
 
-ينقل الـ Workflow الملفات إلى `~/my-bot` باستخدام `rsync`، مع استثناء `node_modules/` و`data/sessions.json` و`.env` و`.git/`. ثم يثبت Node.js 22 وPM2 للمستخدم `opc` عند الحاجة، ويثبت اعتماديات الإنتاج ويعيد تشغيل عملية `my-bot` عبر PM2. يتطلب وجود `~/my-bot/.env` على الخادم؛ لا ترفع هذا الملف إلى GitHub. لا يستخدم سر `ORACLE_APP_DIR`؛ يمكن إبقاؤه في GitHub دون تأثير.
+يتحقق الـ Workflow من أن المفتاح الخاص صالح وغير مشفر بعبارة مرور، ثم يتصل بالخادم، ويثبت Node.js 22 وPM2 للمستخدم `ubuntu` عند الحاجة، ويثبت اعتماديات الإنتاج ويعيد تشغيل عملية `my-bot` عبر PM2. يتطلب وجود `/home/ubuntu/my-bot/.env` على الخادم؛ لا ترفع هذا الملف إلى GitHub.
 
-يجب أن يطابق المفتاح الخاص في `ORACLE_SSH_KEY` المفتاح العام الموجود في `/home/opc/.ssh/authorized_keys`. السر يجب أن يحتوي نص المفتاح الخاص كاملًا، وليس مسار الملف ولا ملف `.pub`، وأن يكون غير مشفر بعبارة مرور. لا تعرض المفتاح الخاص في السجلات أو المحادثات.
+يجب أن يطابق المفتاح الخاص في `ORACLE_SSH_KEY` المفتاح العام الموجود في `/home/ubuntu/.ssh/authorized_keys`. السر يجب أن يحتوي نص المفتاح الخاص كاملًا، وليس مسار الملف ولا ملف `.pub`، وأن يكون غير مشفر بعبارة مرور. لا تعرض المفتاح الخاص في السجلات أو المحادثات، ولا تلصقه في المحادثة.
 
 إذا ظهر `Permission denied (publickey)`:
 
-1. على جهازك، استخرج المفتاح العام من ملف المفتاح الخاص دون مشاركة المفتاح الخاص:
+1. على جهازك، استخرج بصمة المفتاح العام المقابل للملف `C:\Users\<اسمك>\Downloads\ssh-key-2026-12-24.key` دون عرض المفتاح الخاص:
 
    ```powershell
-   $key = 'C:\path\to\ssh-key-2026-12-24.key'
+   $key = "$env:USERPROFILE\Downloads\ssh-key-2026-12-24.key"
    $publicKey = Join-Path $env:TEMP 'oracle-public-key.pub'
    ssh-keygen -y -f $key | Set-Content -Encoding Ascii $publicKey
    if ($LASTEXITCODE -ne 0) { throw 'Could not derive the public key.' }
    ssh-keygen -lf $publicKey
    ```
 
-   استبدل المسار بموقع الملف على جهازك. يعرض الأمر بصمة المفتاح العام، لا المفتاح الخاص. عبر اتصال Console في Oracle Cloud، قارنها بنتيجة `ssh-keygen -lf /home/opc/.ssh/authorized_keys`. إذا لم تتطابق أي بصمة، أضف المفتاح العام الناتج من `$publicKey` كسطر جديد في `authorized_keys`؛ لا تستبدل المفاتيح الأخرى.
-2. على الخادم، أصلح المالك والصلاحيات:
+   قارن البصمة الناتجة ببصمات الملف `/home/ubuntu/.ssh/authorized_keys` من جلسة الخادم أو Oracle Cloud Console باستخدام `ssh-keygen -lf /home/ubuntu/.ssh/authorized_keys`. إذا لم تتطابق أي بصمة، أضف السطر العام الموجود في `%TEMP%\oracle-public-key.pub` إلى `authorized_keys` عبر Console؛ لا تستبدل المفاتيح الأخرى ولا ترسل المفتاح الخاص لأي شخص.
+2. على الخادم، تأكد من وجود المفتاح العام المطابق واضبط المالك والصلاحيات. استخدم Console إذا كان SSH لا يسمح بالدخول:
 
    ```bash
-   sudo install -d -o opc -g opc -m 700 /home/opc/.ssh
-   sudo nano /home/opc/.ssh/authorized_keys
-   sudo chown -R opc:opc /home/opc/.ssh
-   sudo chmod 700 /home/opc/.ssh
-   sudo chmod 600 /home/opc/.ssh/authorized_keys
+   sudo install -d -o ubuntu -g ubuntu -m 700 /home/ubuntu/.ssh
+   sudo nano /home/ubuntu/.ssh/authorized_keys
+   sudo chown -R ubuntu:ubuntu /home/ubuntu/.ssh
+   sudo chmod 700 /home/ubuntu/.ssh
+   sudo chmod 600 /home/ubuntu/.ssh/authorized_keys
    ```
 
-   أضف في `nano` السطر العام الناتج كسطر جديد، واحفظ الملف دون حذف المفاتيح الموجودة.
+   ألصق السطر العام فقط كسطر جديد في `nano`، واحفظ الملف دون حذف المفاتيح الموجودة. يجب أن يكون المالك هو `ubuntu` وأن تكون صلاحيات مجلد `.ssh` هي `700` وملف `authorized_keys` هي `600`.
 3. إذا رفض OpenSSH ملف المفتاح المحلي بسبب صلاحيات Windows، اضبط ACL ثم اختبر الاتصال. هذا يؤثر على الاتصال من جهازك فقط؛ لا يغيّر سر GitHub:
 
    ```powershell
-   $key = 'C:\path\to\ssh-key-2026-12-24.key'
+   $key = "$env:USERPROFILE\Downloads\ssh-key-2026-12-24.key"
    $principal = whoami
    icacls $key /inheritance:r
    icacls $key /grant:r "$($principal):(R)"
-   ssh -i $key -o IdentitiesOnly=yes opc@YOUR_ORACLE_HOST
+   ssh -i $key -o IdentitiesOnly=yes ubuntu@YOUR_ORACLE_HOST
    ```
 
    استبدل `YOUR_ORACLE_HOST` بعنوان الخادم.
 
-تأكد أيضًا أن `ORACLE_USER` هو `opc` وأن `ORACLE_SSH_KEY` يحتوي المفتاح الخاص المقابل، بما في ذلك سطرا `BEGIN` و`END`. ملف `data/sessions.json` المحلي غير مرفوع إلى GitHub؛ انسخه بأمان إلى `~/my-bot/data/sessions.json` قبل أول نشر للحفاظ على السجلات. المزامنة تستثني هذا الملف حتى لا تستبدله بالتحديثات. لا تستبدل ملف جلسات موجودًا على الخادم قبل أخذ نسخة احتياطية. ملف `deploy.bat` يرفع التغييرات إلى GitHub فقط.
+تأكد أيضًا أن `ORACLE_HOST` يشير إلى الخادم الصحيح، وأن `ORACLE_USER` هو `ubuntu`، وأن `ORACLE_APP_DIR` هو `/home/ubuntu/my-bot`. يجب أن يحتوي `ORACLE_SSH_KEY` المفتاح الخاص المقابل كاملًا، بما في ذلك سطرا `BEGIN` و`END`، دون عبارة مرور. إذا أبلغ Workflow عن مفتاح غير صالح، أعد حفظ محتوى المفتاح كاملًا في السر مع الحفاظ على الأسطر؛ لا تضع مسار الملف ولا المفتاح العام مكانه. ملف `data/sessions.json` المحلي غير مرفوع إلى GitHub؛ انسخه بأمان إلى `/home/ubuntu/my-bot/data/sessions.json` قبل أول نشر للحفاظ على السجلات. المزامنة تستثني هذا الملف حتى لا تستبدله بالتحديثات. لا تستبدل ملف جلسات موجودًا على الخادم قبل أخذ نسخة احتياطية. ملف `deploy.bat` يرفع التغييرات إلى GitHub فقط.
 
 تُنفّذ جميع الأوامر وتفاعلات قائمة تسجيل الدخول في القناتين `1568312683218862180` و`1568310794251141240` فقط. المحاولات من القنوات الأخرى لا تُنفّذ وتظهر لصاحبها رسالة خاصة.
 

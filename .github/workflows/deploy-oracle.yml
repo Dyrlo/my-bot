@@ -33,60 +33,96 @@ jobs:
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$ORACLE_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/oracle_key"
           chmod 600 "$HOME/.ssh/oracle_key"
-          ssh-keyscan -H "$ORACLE_HOST" >> "$HOME/.ssh/known_hosts"
+          if ! ssh-keygen -y -P "" -f "$HOME/.ssh/oracle_key" > "$HOME/.ssh/oracle_key.pub"; then
+            echo "::error::ORACLE_SSH_KEY is not a valid unencrypted private key. See the SSH key troubleshooting steps in README.md."
+            exit 1
+          fi
+          if ! ssh-keyscan -H "$ORACLE_HOST" >> "$HOME/.ssh/known_hosts"; then
+            echo "::error::Could not retrieve the SSH host key from ORACLE_HOST."
+            exit 1
+          fi
+          if [ ! -s "$HOME/.ssh/known_hosts" ]; then
+            echo "::error::No SSH host key was retrieved from ORACLE_HOST."
+            exit 1
+          fi
           chmod 600 "$HOME/.ssh/known_hosts"
 
       - name: Verify remote configuration
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
           : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
+          if [ "$ORACLE_USER" != "ubuntu" ] || [ "$ORACLE_APP_DIR" != "/home/ubuntu/my-bot" ]; then
+            echo "::error::Set ORACLE_USER to ubuntu and ORACLE_APP_DIR to /home/ubuntu/my-bot."
+            exit 1
+          fi
+          set +e
           ssh -i "$HOME/.ssh/oracle_key" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
             "$ORACLE_USER@$ORACLE_HOST" \
             'set -eu
-             app_dir="$HOME/my-bot"
+             app_dir="/home/ubuntu/my-bot"
              if [ ! -f "$app_dir/.env" ]; then
                echo "Missing $app_dir/.env; configure the bot before deploying."
                exit 1
              fi
              mkdir -p "$app_dir/data"
              chmod 600 "$app_dir/.env"'
+          ssh_status=$?
+          set -e
+          if [ "$ssh_status" -ne 0 ]; then
+            echo "::error::SSH authentication or remote setup failed. For Permission denied (publickey), verify that ORACLE_SSH_KEY matches a public key in /home/ubuntu/.ssh/authorized_keys and check the key file permissions. See README.md."
+            exit "$ssh_status"
+          fi
 
       - name: Synchronize application files
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
           : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
+          if [ "$ORACLE_USER" != "ubuntu" ] || [ "$ORACLE_APP_DIR" != "/home/ubuntu/my-bot" ]; then
+            echo "::error::Set ORACLE_USER to ubuntu and ORACLE_APP_DIR to /home/ubuntu/my-bot."
+            exit 1
+          fi
           rsync -az \
             --exclude='node_modules/' \
             --exclude='/data/sessions.json' \
             --exclude='/.env' \
             --exclude='/.git/' \
             -e "ssh -i $HOME/.ssh/oracle_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
-            ./ "$ORACLE_USER@$ORACLE_HOST:~/my-bot/"
+            ./ "$ORACLE_USER@$ORACLE_HOST:$ORACLE_APP_DIR/"
 
       - name: Install runtime and restart bot
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
           : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
+          if [ "$ORACLE_USER" != "ubuntu" ] || [ "$ORACLE_APP_DIR" != "/home/ubuntu/my-bot" ]; then
+            echo "::error::Set ORACLE_USER to ubuntu and ORACLE_APP_DIR to /home/ubuntu/my-bot."
+            exit 1
+          fi
           ssh -i "$HOME/.ssh/oracle_key" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
             "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          app_dir="$HOME/my-bot"
+          app_dir="/home/ubuntu/my-bot"
           export PATH="$HOME/.local/node/bin:$HOME/.npm-global/bin:$PATH"
           node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
 
