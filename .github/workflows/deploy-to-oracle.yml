@@ -17,6 +17,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      ORACLE_USER: ubuntu
+      ORACLE_APP_DIR: /home/ubuntu/my-bot
 
     steps:
       - name: Check out repository
@@ -52,17 +55,9 @@ jobs:
       - name: Verify remote configuration
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
-          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
-          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
-          if [ "$ORACLE_USER" != "ubuntu" ] || [ "$ORACLE_APP_DIR" != "/home/ubuntu/my-bot" ]; then
-            echo "::error::Set ORACLE_USER to ubuntu and ORACLE_APP_DIR to /home/ubuntu/my-bot."
-            exit 1
-          fi
           set +e
           ssh -i "$HOME/.ssh/oracle_key" \
             -o IdentitiesOnly=yes \
@@ -92,17 +87,9 @@ jobs:
       - name: Synchronize application files
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
-          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
-          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
-          if [ "$ORACLE_USER" != "ubuntu" ] || [ "$ORACLE_APP_DIR" != "/home/ubuntu/my-bot" ]; then
-            echo "::error::Set ORACLE_USER to ubuntu and ORACLE_APP_DIR to /home/ubuntu/my-bot."
-            exit 1
-          fi
           rsync -az \
             --exclude='node_modules/' \
             --exclude='/data/sessions.json' \
@@ -114,17 +101,9 @@ jobs:
       - name: Install runtime and restart bot
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
-          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
-          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
-          if [ "$ORACLE_USER" != "ubuntu" ] || [ "$ORACLE_APP_DIR" != "/home/ubuntu/my-bot" ]; then
-            echo "::error::Set ORACLE_USER to ubuntu and ORACLE_APP_DIR to /home/ubuntu/my-bot."
-            exit 1
-          fi
           ssh -i "$HOME/.ssh/oracle_key" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \

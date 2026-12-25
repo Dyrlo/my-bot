@@ -37,12 +37,6 @@ if ($LASTEXITCODE -ne 0) {
 gh secret set ORACLE_HOST --repo $repository --body $oracleHost
 if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_HOST.' }
 
-gh secret set ORACLE_USER --repo $repository --body 'ubuntu'
-if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_USER.' }
-
-gh secret set ORACLE_APP_DIR --repo $repository --body '/home/ubuntu/my-bot'
-if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_APP_DIR.' }
-
 $command = 'gh secret set ORACLE_SSH_KEY --repo {0} < "{1}"' -f $repository, (Resolve-Path -LiteralPath $keyPath).Path
 & $env:ComSpec /d /c $command
 if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_SSH_KEY.' }
