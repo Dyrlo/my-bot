@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Configure SSH
         env:
@@ -72,6 +74,12 @@ jobs:
                echo "Missing $app_dir/.env; configure the bot before deploying."
                exit 1
              fi
+             for name in DISCORD_TOKEN CLIENT_ID GUILD_ID; do
+               if ! grep -Eq "^${name}=[^[:space:]]" "$app_dir/.env"; then
+                 echo "Missing or empty $name in $app_dir/.env."
+                 exit 1
+               fi
+             done
              mkdir -p "$app_dir/data"
              chmod 600 "$app_dir/.env"'
           ssh_status=$?
@@ -197,6 +205,7 @@ jobs:
           pm2 save
           sudo env "PATH=$PATH" "$(command -v pm2)" startup systemd -u "$USER" --hp "$HOME"
           sudo systemctl enable "pm2-$USER.service"
+          sleep 10
           pm2 status
           pm2 jlist | node -e '
             let output = "";

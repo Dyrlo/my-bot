@@ -88,7 +88,9 @@ pm2 logs my-bot --lines 50
 
 ## النشر التلقائي من GitHub إلى Oracle
 
-يعمل Workflow الموجود في `.github/workflows/deploy-oracle.yml` عند الدفع إلى فرع `main` أو عند تشغيله يدويًا من تبويب **Actions** في GitHub. يزامن الملفات إلى `/home/ubuntu/my-bot`، مع استثناء `node_modules/` و`data/sessions.json` و`.env` و`.git/`.
+يعمل Workflow الموجود في `.github/workflows/deploy-to-oracle.yml` عند الدفع إلى فرع `main` أو عند تشغيله يدويًا من تبويب **Actions** في GitHub. يجلب أحدث `main`، ويزامن الملفات إلى `/home/ubuntu/my-bot`، مع استثناء `node_modules/` و`data/sessions.json` و`.env` و`.git/`.
+
+قبل أول نشر، اتصل بخادم Ubuntu باسم المستخدم `ubuntu` وشغّل `bash scripts/prepare-oracle.sh` لإنشاء مجلد التطبيق وملف `.env` بصلاحية `600`. يحافظ السكربت على أي قيم موجودة ويضيف أسماء المتغيرات الناقصة فارغة؛ أدخل قيم `DISCORD_TOKEN` و`CLIENT_ID` و`GUILD_ID` في `.env` قبل تشغيل النشر. يرفض الـWorkflow المتابعة إذا كانت أي منها فارغة، ولا يزامن `.env` من جهازك أو GitHub.
 
 أضف الأسرار التالية في مستودع GitHub تحت **Settings > Secrets and variables > Actions > Repository secrets**:
 
@@ -96,6 +98,8 @@ pm2 logs my-bot --lines 50
 - `ORACLE_USER`: يجب أن تكون قيمته `ubuntu`.
 - `ORACLE_APP_DIR`: يجب أن تكون قيمته `/home/ubuntu/my-bot`.
 - `ORACLE_SSH_KEY`: المفتاح الخاص المرتبط بمفتاح SSH العام المعتمد على الخادم.
+
+على Windows، بعد تثبيت GitHub CLI (`gh`)، شغّل `.\scripts\configure-oracle-secrets.ps1`. يسجل الدخول إلى GitHub بالمتصفح عند الحاجة، ويطلب عنوان الخادم ومسار ملف المفتاح الخاص محليًا، ثم يضبط الأسرار الأربعة ويرسل سكربت إعداد المجلد و`.env` إلى Ubuntu عبر SSH دون طباعة محتوى المفتاح. وافق على بصمة SSH عند اتصالها الأول إذا كانت صحيحة. لا تضع `DISCORD_TOKEN` في GitHub Secrets؛ أدخله مباشرةً في ملف `.env` على الخادم.
 
 يتحقق الـ Workflow من أن المفتاح الخاص صالح وغير مشفر بعبارة مرور، ثم يتصل بالخادم، ويثبت Node.js 22 وPM2 للمستخدم `ubuntu` عند الحاجة، ويثبت اعتماديات الإنتاج ويعيد تشغيل عملية `my-bot` عبر PM2. يتطلب وجود `/home/ubuntu/my-bot/.env` على الخادم؛ لا ترفع هذا الملف إلى GitHub.
 
