@@ -19,6 +19,25 @@ npm install
 npm start
 ```
 
+## التشغيل المستمر على ويندوز
+
+لتشغيل البوت كمهمة مستمرة وإعادة تشغيله عند تعطل العملية أو إعادة تشغيل Windows:
+
+```powershell
+npm install --global pm2 pm2-windows-startup
+pm2-startup install
+npm install
+pm2 start ecosystem.config.cjs
+pm2 save
+```
+
+تحقق من الحالة والسجلات بالأوامر التالية:
+
+```powershell
+pm2 status
+pm2 logs my-bot --lines 50
+```
+
 عند بدء التشغيل، يتحقق البوت من `CLIENT_ID`، ويحذف الأوامر العامة القديمة، ثم يسجّل أوامر الخادم مع إتاحتها افتراضيًا لأعضاء الخادم (`default_member_permissions: null`). تُحفظ الجلسات والأرصدة وسجلات الحضور والإجراءات في `data/sessions.json`. تُرقّى البيانات القديمة تلقائيًا، وتُحفظ أرصدتها التي لا يمكن نسبتها إلى قسم تحت «رصيد سابق غير مصنف». يمكن تغيير مسار الملف عبر `BOT_DATA_PATH`.
 
 ## تشغيل البوت على خادم سحابي

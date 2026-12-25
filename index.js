@@ -31,7 +31,7 @@ const client = new Client({
 });
 
 const CLIENT_ID = process.env.CLIENT_ID;
-const GUILD_ID = '1526267206135185630';
+const GUILD_ID = process.env.GUILD_ID;
 const MANAGER_ROLE_ID = '1564927349919588393';
 const OPERATIONS_MANAGER_ROLE_ID = '1556552389446737970';
 const EXPELLED_MEMBERS_CHANNEL_ID = '1566031854338056303';
@@ -825,6 +825,27 @@ client.once('clientReady', async () => {
 client.on('messageCreate', handleTextAttendance);
 client.on('messageCreate', handleKickCommand);
 
+client.on('shardDisconnect', (event, shardId) => {
+    console.error(`Discord shard ${shardId} disconnected (code ${event?.code ?? 'unknown'}).`);
+});
+
+client.on('shardError', (error, shardId) => {
+    console.error(`Discord shard ${shardId} error:`, error);
+});
+
+client.on('shardReconnecting', shardId => {
+    console.log(`Discord shard ${shardId} is reconnecting.`);
+});
+
+process.on('unhandledRejection', error => {
+    console.error('Unhandled promise rejection:', error);
+});
+
+process.on('uncaughtException', error => {
+    console.error('Uncaught process exception:', error);
+    process.exit(1);
+});
+
 async function isAuthorizedCorrectionMember(guild, userId) {
     if (!guild) return false;
     try {
@@ -1001,9 +1022,12 @@ if (!process.env.DISCORD_TOKEN) {
 } else if (!CLIENT_ID) {
     console.error('Set CLIENT_ID in the environment to register guild commands.');
     process.exitCode = 1;
+} else if (!GUILD_ID) {
+    console.error('Set GUILD_ID in the environment to register guild commands.');
+    process.exitCode = 1;
 } else {
     client.login(process.env.DISCORD_TOKEN).catch(error => {
         console.error('Discord login failed:', error);
-        process.exitCode = 1;
+        process.exit(1);
     });
 }
