@@ -29,7 +29,9 @@ if (-not $sshKeygen) {
     throw 'OpenSSH ssh-keygen is not installed.'
 }
 
-& $sshKeygen.Source -y -P '' -f (Resolve-Path -LiteralPath $keyPath).Path *> $null
+$keyPathResolved = (Resolve-Path -LiteralPath $keyPath).Path
+$keyValidation = '"{0}" -y -P "" -f "{1}" > nul 2>&1' -f $sshKeygen.Source, $keyPathResolved
+& $env:ComSpec /d /c $keyValidation
 if ($LASTEXITCODE -ne 0) {
     throw 'The SSH key is invalid or encrypted. The deployment workflow requires a valid unencrypted key.'
 }
@@ -37,7 +39,7 @@ if ($LASTEXITCODE -ne 0) {
 gh secret set ORACLE_HOST --repo $repository --body $oracleHost
 if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_HOST.' }
 
-$command = 'gh secret set ORACLE_SSH_KEY --repo {0} < "{1}"' -f $repository, (Resolve-Path -LiteralPath $keyPath).Path
+$command = 'gh secret set ORACLE_SSH_KEY --repo {0} < "{1}"' -f $repository, $keyPathResolved
 & $env:ComSpec /d /c $command
 if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_SSH_KEY.' }
 
@@ -48,7 +50,7 @@ if (-not $ssh) {
 
 $prepareScript = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'prepare-oracle.sh')).Path
 $remoteCommand = 'ssh -i "{0}" -o IdentitiesOnly=yes ubuntu@{1} "bash -s" < "{2}"' -f `
-    (Resolve-Path -LiteralPath $keyPath).Path, $oracleHost, $prepareScript
+    $keyPathResolved, $oracleHost, $prepareScript
 & $env:ComSpec /d /c $remoteCommand
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not prepare the Oracle server. Verify its public IP, SSH access, and authorized public key.'
