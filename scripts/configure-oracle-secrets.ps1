@@ -1,14 +1,17 @@
 $ErrorActionPreference = 'Stop'
 $repository = 'Dyrlo/my-bot'
 
-$gh = Get-Command gh -ErrorAction SilentlyContinue
-if (-not $gh) {
+$ghCommand = Get-Command gh -ErrorAction SilentlyContinue
+$ghPath = if ($ghCommand) { $ghCommand.Source } else {
+    Join-Path $env:LOCALAPPDATA 'Programs\GitHub CLI\bin\gh.exe'
+}
+if (-not (Test-Path -LiteralPath $ghPath -PathType Leaf)) {
     throw 'GitHub CLI (gh) is not installed. Install it, then run this script again.'
 }
 
-gh auth status --hostname github.com 2>$null
+& $ghPath auth status --hostname github.com 2>$null
 if ($LASTEXITCODE -ne 0) {
-    gh auth login --hostname github.com --web
+    & $ghPath auth login --hostname github.com --web
     if ($LASTEXITCODE -ne 0) {
         throw 'GitHub CLI authentication failed.'
     }
@@ -36,10 +39,10 @@ if ($LASTEXITCODE -ne 0) {
     throw 'The SSH key is invalid or encrypted. The deployment workflow requires a valid unencrypted key.'
 }
 
-gh secret set ORACLE_HOST --repo $repository --body $oracleHost
+& $ghPath secret set ORACLE_HOST --repo $repository --body $oracleHost
 if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_HOST.' }
 
-$command = 'gh secret set ORACLE_SSH_KEY --repo {0} < "{1}"' -f $repository, $keyPathResolved
+$command = '"{0}" secret set ORACLE_SSH_KEY --repo {1} < "{2}"' -f $ghPath, $repository, $keyPathResolved
 & $env:ComSpec /d /c $command
 if ($LASTEXITCODE -ne 0) { throw 'Could not set ORACLE_SSH_KEY.' }
 
@@ -49,8 +52,8 @@ if (-not $ssh) {
 }
 
 $prepareScript = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'prepare-oracle.sh')).Path
-$remoteCommand = 'ssh -i "{0}" -o IdentitiesOnly=yes ubuntu@{1} "bash -s" < "{2}"' -f `
-    $keyPathResolved, $oracleHost, $prepareScript
+$remoteCommand = '"{0}" -i "{1}" -o IdentitiesOnly=yes ubuntu@{2} "bash -s" < "{3}"' -f `
+    $ssh.Source, $keyPathResolved, $oracleHost, $prepareScript
 & $env:ComSpec /d /c $remoteCommand
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not prepare the Oracle server. Verify its public IP, SSH access, and authorized public key.'
