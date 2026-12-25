@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      ORACLE_USER: ubuntu
-      ORACLE_APP_DIR: /home/ubuntu/my-bot
+      ORACLE_USER: opc
+      ORACLE_APP_DIR: /home/opc/my-bot
 
     steps:
       - name: Check out repository
@@ -64,7 +64,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             "$ORACLE_USER@$ORACLE_HOST" \
             'set -eu
-             app_dir="/home/ubuntu/my-bot"
+             app_dir="/home/opc/my-bot"
              if [ ! -f "$app_dir/.env" ]; then
                echo "Missing $app_dir/.env; configure the bot before deploying."
                exit 1
@@ -80,7 +80,7 @@ jobs:
           ssh_status=$?
           set -e
           if [ "$ssh_status" -ne 0 ]; then
-            echo "::error::SSH authentication or remote setup failed. For Permission denied (publickey), verify that ORACLE_SSH_KEY matches a public key in /home/ubuntu/.ssh/authorized_keys and check the key file permissions. See README.md."
+            echo "::error::SSH authentication or remote setup failed. For Permission denied (publickey), verify that ORACLE_SSH_KEY matches a public key in /home/opc/.ssh/authorized_keys and check the key file permissions. See README.md."
             exit "$ssh_status"
           fi
 
@@ -109,7 +109,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          app_dir="/home/ubuntu/my-bot"
+          app_dir="/home/opc/my-bot"
           export PATH="$HOME/.local/node/bin:$HOME/.npm-global/bin:$PATH"
           node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "$(id -un)" != "ubuntu" ]]; then
-    echo "Run this script as the ubuntu user." >&2
+if [[ "$(id -un)" != "opc" ]]; then
+    echo "Run this script as the opc user." >&2
     exit 1
 fi
 
-app_dir="/home/ubuntu/my-bot"
+app_dir="/home/opc/my-bot"
 env_file="$app_dir/.env"
 
 mkdir -p "$app_dir/data"

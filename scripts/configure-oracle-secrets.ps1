@@ -22,7 +22,13 @@ if ([string]::IsNullOrWhiteSpace($oracleHost)) {
     throw 'Oracle host is required.'
 }
 
-$keyPath = Read-Host 'Path to the unencrypted SSH private key (never paste its contents)'
+$defaultKeyPath = Join-Path $env:USERPROFILE 'Downloads\ssh-key-2026-12-24.key'
+if (Test-Path -LiteralPath $defaultKeyPath -PathType Leaf) {
+    $keyPath = $defaultKeyPath
+    Write-Output 'Using the existing local SSH key file.'
+} else {
+    $keyPath = Read-Host 'Path to the unencrypted SSH private key (never paste its contents)'
+}
 if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
     throw 'SSH private key file was not found.'
 }
@@ -52,11 +58,11 @@ if (-not $ssh) {
 }
 
 $prepareScript = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'prepare-oracle.sh')).Path
-$remoteCommand = '"{0}" -i "{1}" -o IdentitiesOnly=yes ubuntu@{2} "bash -s" < "{3}"' -f `
+$remoteCommand = '"{0}" -i "{1}" -o IdentitiesOnly=yes opc@{2} "bash -s" < "{3}"' -f `
     $ssh.Source, $keyPathResolved, $oracleHost, $prepareScript
 & $env:ComSpec /d /c $remoteCommand
 if ($LASTEXITCODE -ne 0) {
     throw 'Could not prepare the Oracle server. Verify its public IP, SSH access, and authorized public key.'
 }
 
-Write-Output 'All four deployment secrets were configured and the Oracle app directory/.env were prepared.'
+Write-Output 'Both deployment secrets were configured and the Oracle Linux app directory/.env were prepared.'
