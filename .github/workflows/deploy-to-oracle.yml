@@ -18,8 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      ORACLE_USER: opc
-      ORACLE_APP_DIR: /home/opc/my-bot
+      ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+      ORACLE_USER: ${{ secrets.ORACLE_USER }}
+      ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
 
     steps:
       - name: Check out repository
@@ -27,21 +28,35 @@ jobs:
         with:
           ref: main
 
-      - name: Configure SSH
-        env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+      - name: Validate deployment configuration
         run: |
           set -euo pipefail
           : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
+          : "${ORACLE_USER:?Missing GitHub secret ORACLE_USER}"
+          : "${ORACLE_APP_DIR:?Missing GitHub secret ORACLE_APP_DIR}"
+          if [ "$ORACLE_USER" != "opc" ]; then
+            echo "::error::ORACLE_USER must be opc for this Oracle Linux server."
+            exit 1
+          fi
+          if [ "$ORACLE_APP_DIR" != "/home/opc/my-bot" ]; then
+            echo "::error::ORACLE_APP_DIR must be /home/opc/my-bot for this Oracle Linux server."
+            exit 1
+          fi
+
+      - name: Configure SSH
+        env:
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          set -euo pipefail
           : "${ORACLE_SSH_KEY:?Missing GitHub secret ORACLE_SSH_KEY}"
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$ORACLE_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/oracle_key"
           chmod 600 "$HOME/.ssh/oracle_key"
-          if ! ssh-keygen -y -P "" -f "$HOME/.ssh/oracle_key" > "$HOME/.ssh/oracle_key.pub"; then
+          if ! ssh-keygen -y -f "$HOME/.ssh/oracle_key" < /dev/null > "$HOME/.ssh/oracle_key.pub"; then
             echo "::error::ORACLE_SSH_KEY is not a valid unencrypted private key. See the SSH key troubleshooting steps in README.md."
             exit 1
           fi
+          ssh-keygen -lf "$HOME/.ssh/oracle_key.pub" | awk '{ print "GitHub Actions public-key fingerprint: " $2 }'
           if ! ssh-keyscan -H "$ORACLE_HOST" >> "$HOME/.ssh/known_hosts"; then
             echo "::error::Could not retrieve the SSH host key from ORACLE_HOST."
             exit 1
@@ -53,63 +68,64 @@ jobs:
           chmod 600 "$HOME/.ssh/known_hosts"
 
       - name: Verify remote configuration
-        env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
         run: |
           set -euo pipefail
-          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
-          set +e
-          ssh -i "$HOME/.ssh/oracle_key" \
+          if ssh -i "$HOME/.ssh/oracle_key" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
-            "$ORACLE_USER@$ORACLE_HOST" \
-            'set -eu
-             app_dir="/home/opc/my-bot"
-             if [ ! -f "$app_dir/.env" ]; then
-               echo "Missing $app_dir/.env; configure the bot before deploying."
-               exit 1
-             fi
-             for name in DISCORD_TOKEN CLIENT_ID GUILD_ID; do
-               if ! grep -Eq "^${name}=[^[:space:]]" "$app_dir/.env"; then
-                 echo "Missing or empty $name in $app_dir/.env."
-                 exit 1
-               fi
-             done
-             mkdir -p "$app_dir/data"
-             chmod 600 "$app_dir/.env"'
-          ssh_status=$?
-          set -e
-          if [ "$ssh_status" -ne 0 ]; then
-            echo "::error::SSH authentication or remote setup failed. For Permission denied (publickey), verify that ORACLE_SSH_KEY matches a public key in /home/opc/.ssh/authorized_keys and check the key file permissions. See README.md."
+            "$ORACLE_USER@$ORACLE_HOST" "bash -s -- '$ORACLE_APP_DIR'" <<'REMOTE'
+          set -eu
+          app_dir="$1"
+          if [ ! -f "$app_dir/.env" ]; then
+            echo "Missing $app_dir/.env; configure the bot before deploying."
+            exit 1
+          fi
+          for name in DISCORD_TOKEN CLIENT_ID GUILD_ID; do
+            if ! grep -Eq "^${name}=[^[:space:]]" "$app_dir/.env"; then
+              echo "Missing or empty $name in $app_dir/.env."
+              exit 1
+            fi
+          done
+          if grep -Eq '^DELTA_DISCORD_TOKEN=[^[:space:]]' "$app_dir/.env"; then
+            for name in DELTA_CLIENT_ID DELTA_GUILD_ID; do
+              if ! grep -Eq "^${name}=[^[:space:]]" "$app_dir/.env"; then
+                echo "DELTA_DISCORD_TOKEN is set, but $name is missing or empty in $app_dir/.env."
+                exit 1
+              fi
+            done
+          fi
+          mkdir -p "$app_dir/data"
+          chmod 600 "$app_dir/.env"
+          REMOTE
+          then
+            :
+          else
+            ssh_status=$?
+            echo "::error::SSH/remote verification failed for user '$ORACLE_USER'. For Permission denied (publickey), compare the GitHub Actions public-key fingerprint above with 'ssh-keygen -lf /home/opc/.ssh/authorized_keys' on the server. Add the matching public key if absent, then set /home/opc/.ssh ownership to opc:opc, directory mode 700, and authorized_keys mode 600. See the SSH troubleshooting section in README.md; do not paste or print the private key."
             exit "$ssh_status"
           fi
 
       - name: Synchronize application files
-        env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
         run: |
           set -euo pipefail
-          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
           rsync -az \
             --exclude='node_modules/' \
             --exclude='/data/sessions.json' \
+            --exclude='/data/delta.json' \
             --exclude='/.env' \
             --exclude='/.git/' \
             -e "ssh -i $HOME/.ssh/oracle_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
             ./ "$ORACLE_USER@$ORACLE_HOST:$ORACLE_APP_DIR/"
 
       - name: Install runtime and restart bot
-        env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
         run: |
           set -euo pipefail
-          : "${ORACLE_HOST:?Missing GitHub secret ORACLE_HOST}"
           ssh -i "$HOME/.ssh/oracle_key" \
             -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes \
-            "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE'
+            "$ORACLE_USER@$ORACLE_HOST" "bash -s -- '$ORACLE_APP_DIR'" <<'REMOTE'
           set -euo pipefail
-          app_dir="/home/opc/my-bot"
+          app_dir="$1"
           export PATH="$HOME/.local/node/bin:$HOME/.npm-global/bin:$PATH"
           node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
 
@@ -172,19 +188,81 @@ jobs:
           if [ -f "$app_dir/data/sessions.json" ]; then
             chmod 600 "$app_dir/data/sessions.json"
           fi
+          if [ -f "$app_dir/data/delta.json" ]; then
+            chmod 600 "$app_dir/data/delta.json"
+          fi
 
           cd "$app_dir"
           npm ci --omit=dev --no-audit --no-fund
 
-          if pm2 describe my-bot >/dev/null 2>&1; then
-            pm2 reload my-bot --update-env
-          else
-            pm2 start npm --name my-bot -- start
+          delta_enabled=0
+          if grep -Eq '^DELTA_DISCORD_TOKEN=[^[:space:]]' "$app_dir/.env"; then
+            delta_enabled=1
+            delta_out_log="$HOME/.pm2/logs/delta-bot-out.log"
+            delta_error_log="$HOME/.pm2/logs/delta-bot-error.log"
+            delta_out_offset=0
+            delta_error_offset=0
+            if [ -f "$delta_out_log" ]; then delta_out_offset="$(wc -c < "$delta_out_log")"; fi
+            if [ -f "$delta_error_log" ]; then delta_error_offset="$(wc -c < "$delta_error_log")"; fi
+          fi
+
+          out_log="$HOME/.pm2/logs/my-bot-out.log"
+          error_log="$HOME/.pm2/logs/my-bot-error.log"
+          out_offset=0
+          error_offset=0
+          if [ -f "$out_log" ]; then out_offset="$(wc -c < "$out_log")"; fi
+          if [ -f "$error_log" ]; then error_offset="$(wc -c < "$error_log")"; fi
+
+          pm2 startOrReload ecosystem.config.cjs --update-env
+          if [ "$delta_enabled" -eq 1 ]; then
+            pm2 startOrReload ecosystem.delta.config.cjs --update-env
           fi
           pm2 save
           sudo env "PATH=$PATH" "$(command -v pm2)" startup systemd -u "$USER" --hp "$HOME"
           sudo systemctl enable "pm2-$USER.service"
-          sleep 10
+
+          login_confirmed=0
+          for attempt in $(seq 1 30); do
+            if [ -f "$out_log" ] && tail -c +$((out_offset + 1)) "$out_log" | grep -Fq "Logged in as "; then
+              login_confirmed=1
+              break
+            fi
+            if [ -f "$error_log" ] && tail -c +$((error_offset + 1)) "$error_log" | grep -Eq 'TokenInvalid|An invalid token was provided'; then
+              echo "::error::Discord rejected DISCORD_TOKEN. Update it directly in $app_dir/.env and restart the deployment; never put it in GitHub logs or the chat."
+              pm2 stop my-bot
+              pm2 save
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$login_confirmed" -ne 1 ]; then
+            echo "::error::The bot did not confirm a Discord login within 30 seconds. Check PM2 logs on the server."
+            pm2 status
+            exit 1
+          fi
+
+          if [ "$delta_enabled" -eq 1 ]; then
+            delta_login_confirmed=0
+            for attempt in $(seq 1 30); do
+              if [ -f "$delta_out_log" ] && tail -c +$((delta_out_offset + 1)) "$delta_out_log" | grep -Fq "DELTA bot logged in as "; then
+                delta_login_confirmed=1
+                break
+              fi
+              if [ -f "$delta_error_log" ] && tail -c +$((delta_error_offset + 1)) "$delta_error_log" | grep -Eq 'TokenInvalid|An invalid token was provided'; then
+                echo "::error::Discord rejected DELTA_DISCORD_TOKEN. Update it directly in $app_dir/.env; never put it in GitHub logs or the chat."
+                pm2 stop delta-bot
+                pm2 save
+                exit 1
+              fi
+              sleep 1
+            done
+            if [ "$delta_login_confirmed" -ne 1 ]; then
+              echo "::error::The DELTA bot did not confirm a Discord login within 30 seconds. Check delta-bot PM2 logs and verify Message Content Intent is enabled."
+              pm2 status
+              exit 1
+            fi
+          fi
+
           pm2 status
           pm2 jlist | node -e '
             let output = "";
