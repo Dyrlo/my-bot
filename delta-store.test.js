@@ -139,6 +139,15 @@ test('applications require preliminary acceptance before final acceptance', () =
         createdAt: 1000
     }), true);
     assert.equal(store.hasActiveApplication('guild-a', 'applicant-a'), true);
+    assert.equal(store.setApplicationReviewMessageId(
+        'guild-a',
+        'application-a',
+        'review-card-a'
+    ), true);
+    assert.deepEqual(
+        store.getActiveApplications('guild-a').map(application => application.applicationId),
+        ['application-a']
+    );
     assert.equal(store.createApplication({
         guildId: 'guild-a',
         applicationId: 'application-b',
@@ -171,6 +180,7 @@ test('applications require preliminary acceptance before final acceptance', () =
     });
     assert.equal(accepted.status, 'accepted');
     assert.equal(store.hasActiveApplication('guild-a', 'applicant-a'), false);
+    assert.deepEqual(store.getActiveApplications('guild-a'), []);
 });
 
 test('application rejection records reason and deducts only the selected points', () => {

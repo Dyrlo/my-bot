@@ -340,7 +340,22 @@ async function recoverPendingReviews() {
 }
 
 async function recoverPendingApplications() {
-    for (const application of store.getUnqueuedApplications(GUILD_ID)) {
+    const channel = await getTextChannel(APPLICATION_REVIEW_CHANNEL_ID, 'DELTA application review');
+    for (const application of store.getActiveApplications(GUILD_ID)) {
+        const existing = application.reviewMessageId
+            ? await getExistingReportMessage(channel, application.reviewMessageId)
+            : null;
+        if (existing) {
+            await existing.edit({
+                content: `طلب تقديم <@${application.userId}>`,
+                embeds: [makeApplicationEmbed(application)],
+                components: makeApplicationButtons(application),
+                allowedMentions: { users: [application.userId] }
+            });
+            console.log(`Refreshed pending DELTA application ${application.applicationId}.`);
+            continue;
+        }
+
         const reviewMessage = await postApplicationCard(application);
         if (!store.setApplicationReviewMessageId(
             GUILD_ID,

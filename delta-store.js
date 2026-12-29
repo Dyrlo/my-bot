@@ -278,11 +278,10 @@ function createApplication({
     });
 }
 
-function getUnqueuedApplications(guildId) {
+function getActiveApplications(guildId) {
     return Object.values(state.applications).filter(application =>
         application.guildId === guildId &&
-        ['pending', 'preaccepted'].includes(application.status) &&
-        !application.reviewMessageId
+        ['pending', 'preaccepted'].includes(application.status)
     );
 }
 
@@ -459,7 +458,7 @@ module.exports = {
     getApplicationAudit,
     getMemberReportRows,
     getPoints,
-    getUnqueuedApplications,
+    getActiveApplications,
     getPendingSubmissions,
     getReportMessageIds,
     getReviewerReportRows,
