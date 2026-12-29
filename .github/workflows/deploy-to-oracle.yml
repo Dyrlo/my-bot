@@ -193,6 +193,7 @@ jobs:
           fi
 
           cd "$app_dir"
+          bash scripts/prepare-oracle.sh
           npm ci --omit=dev --no-audit --no-fund
 
           delta_enabled=0
