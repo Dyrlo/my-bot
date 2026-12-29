@@ -20,6 +20,7 @@ function makeEmptyState() {
             members: [],
             reviewers: []
         },
+        applicationPanelMessageId: null,
         resets: [],
         pointsLedger: [],
         applicationAudit: []
@@ -70,7 +71,10 @@ function loadState() {
         ) {
             throw new Error('Unsupported or invalid DELTA data format.');
         }
-        return loaded;
+        return {
+            ...makeEmptyState(),
+            ...loaded
+        };
     } catch (error) {
         if (error.code === 'ENOENT') return makeEmptyState();
         throw error;
@@ -206,6 +210,20 @@ function finalizeSubmission({ guildId, messageId, decision, reviewerId, reason =
 
 function getApplication(guildId, applicationId) {
     return state.applications[applicationKey(guildId, applicationId)] ?? null;
+}
+
+function getApplicationPanelMessageId() {
+    return state.applicationPanelMessageId ?? null;
+}
+
+function setApplicationPanelMessageId(messageId) {
+    if (typeof messageId !== 'string' || !messageId.trim()) {
+        throw new TypeError('Application panel message ID must be a nonempty string.');
+    }
+    return mutateState(next => {
+        next.applicationPanelMessageId = messageId;
+        return messageId;
+    });
 }
 
 function hasActiveApplication(guildId, userId) {
@@ -437,6 +455,7 @@ module.exports = {
     getCooldownMinutes,
     getCooldownRemainingMs,
     getApplication,
+    getApplicationPanelMessageId,
     getApplicationAudit,
     getMemberReportRows,
     getPoints,
@@ -450,6 +469,7 @@ module.exports = {
     preacceptApplication,
     resetAudit,
     setCooldownMinutes,
+    setApplicationPanelMessageId,
     setReportMessageIds,
     setReviewMessageId,
     setApplicationReviewMessageId

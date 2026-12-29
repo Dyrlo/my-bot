@@ -296,6 +296,27 @@ jobs:
               pm2 status
               exit 1
             fi
+
+            application_panel_confirmed=0
+            for attempt in $(seq 1 30); do
+              for log in "$HOME"/.pm2/logs/delta-bot-out*.log; do
+                [ -f "$log" ] || continue
+                offset="$(awk -F '\t' -v file="$log" '$1 == file { print $2; found=1; exit } END { if (!found) print 0 }' "$delta_log_baseline")"
+                size="$(wc -c < "$log")"
+                if [ "$size" -lt "$offset" ]; then offset=0; fi
+                if tail -c +$((offset + 1)) "$log" | grep -Fq "DELTA application panel is ready ("; then
+                  application_panel_confirmed=1
+                  break
+                fi
+              done
+              if [ "$application_panel_confirmed" -eq 1 ]; then break; fi
+              sleep 1
+            done
+            if [ "$application_panel_confirmed" -ne 1 ]; then
+              echo "::error::DELTA connected, but its application panel could not be confirmed. Check Send Messages and Embed Links permissions in the application channel."
+              pm2 status
+              exit 1
+            fi
           fi
 
           pm2 status

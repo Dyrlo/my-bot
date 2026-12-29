@@ -263,6 +263,35 @@ async function postApplicationCard(application) {
     });
 }
 
+function makeApplicationPanel() {
+    const embed = new EmbedBuilder()
+        .setColor(0x3498db)
+        .setTitle('التقديم إلى كتيبة DELTA FORCES')
+        .setDescription('للتقديم على الكتيبة، اضغط الزر أدناه واملأ نموذج التقديم.');
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId('delta:apply')
+            .setLabel('تقديم')
+            .setStyle(ButtonStyle.Primary)
+    );
+    return { embeds: [embed], components: [row] };
+}
+
+async function ensureApplicationPanel() {
+    const channel = await getTextChannel(APPLICATION_CHANNEL_ID, 'DELTA application');
+    const previousMessageId = store.getApplicationPanelMessageId();
+    const existing = previousMessageId
+        ? await getExistingReportMessage(channel, previousMessageId)
+        : null;
+    const message = existing
+        ? await existing.edit(makeApplicationPanel())
+        : await channel.send(makeApplicationPanel());
+    if (message.id !== previousMessageId) {
+        store.setApplicationPanelMessageId(message.id);
+    }
+    console.log(`DELTA application panel is ready (${message.id}).`);
+}
+
 async function editApplicationCard(application) {
     if (!application.reviewMessageId) {
         throw new Error(`Review message is missing for application ${application.applicationId}.`);
@@ -281,8 +310,8 @@ async function sendApplicationDM(application, stage) {
     const user = await client.users.fetch(application.userId);
     if (stage === 'preaccepted') {
         return user.send({
-            content: `**أخوي <@${application.userId}>\nنود إخبارك بأنه تم قبولك بشكل مبدئي بكتيبة ( الدلتا فورسس ).\nسيتم التواصل معك من قبل أحد المسؤولين في أسرع وقت.**`,
-            allowedMentions: { users: [application.userId] }
+            content: `**أخوي <@${application.userId}>\nنود إخبارك بأنه تم قبولك بشكل مبدئي بكتيبة ( الدلتا فورسس ).\nالمسؤول الذي اعتمد قبولك المبدئي: <@${application.preacceptedBy}>.**`,
+            allowedMentions: { users: [application.userId, application.preacceptedBy] }
         });
     }
     if (stage === 'accepted') {
@@ -945,6 +974,9 @@ async function handleInteraction(interaction) {
     if (interaction.isButton() && interaction.customId.startsWith('delta:application:')) {
         return handleApplicationButton(interaction);
     }
+    if (interaction.isButton() && interaction.customId === 'delta:apply') {
+        return handleApplyCommand(interaction);
+    }
     if (interaction.isButton() && interaction.customId.startsWith('delta:')) {
         return handleButton(interaction);
     }
@@ -999,6 +1031,11 @@ client.once('clientReady', async () => {
         return;
     }
 
+    try {
+        await ensureApplicationPanel();
+    } catch (error) {
+        console.error('Could not ensure the DELTA application panel:', error);
+    }
     try {
         await recoverPendingReviews();
     } catch (error) {

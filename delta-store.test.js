@@ -114,6 +114,22 @@ test('pending review cards can be recovered after a restart', () => {
     assert.equal(store.getPendingSubmissions('guild-a')[0].reviewMessageId, 'review-card');
 });
 
+test('application panel message ID persists for restart recovery', () => {
+    const messageId = 'application-panel-message';
+    store.setApplicationPanelMessageId(messageId);
+    const storePath = path.join(__dirname, 'delta-store.js');
+    const child = spawnSync(process.execPath, ['-e', `
+        const store = require(${JSON.stringify(storePath)});
+        process.stdout.write(store.getApplicationPanelMessageId() ?? '');
+    `], {
+        encoding: 'utf8',
+        env: { ...process.env, DELTA_DATA_PATH: path.join(directory, 'delta.json') }
+    });
+
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout, messageId);
+});
+
 test('applications require preliminary acceptance before final acceptance', () => {
     assert.equal(store.createApplication({
         guildId: 'guild-a',
