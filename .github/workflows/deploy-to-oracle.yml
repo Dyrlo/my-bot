@@ -199,12 +199,16 @@ jobs:
           delta_enabled=0
           if grep -Eq '^DELTA_DISCORD_TOKEN=[^[:space:]]' "$app_dir/.env"; then
             delta_enabled=1
-            delta_out_log="$HOME/.pm2/logs/delta-bot-out.log"
-            delta_error_log="$HOME/.pm2/logs/delta-bot-error.log"
-            delta_out_offset=0
-            delta_error_offset=0
-            if [ -f "$delta_out_log" ]; then delta_out_offset="$(wc -c < "$delta_out_log")"; fi
-            if [ -f "$delta_error_log" ]; then delta_error_offset="$(wc -c < "$delta_error_log")"; fi
+            delta_log_baseline="$(mktemp)"
+            if [ -n "${temp_dir:-}" ]; then
+              trap 'rm -f "$delta_log_baseline"; rm -rf "$temp_dir"' EXIT
+            else
+              trap 'rm -f "$delta_log_baseline"' EXIT
+            fi
+            for log in "$HOME"/.pm2/logs/delta-bot-out*.log "$HOME"/.pm2/logs/delta-bot-error*.log; do
+              [ -f "$log" ] || continue
+              printf '%s\t%s\n' "$log" "$(wc -c < "$log")" >> "$delta_log_baseline"
+            done
           fi
 
           out_log="$HOME/.pm2/logs/my-bot-out.log"
@@ -245,24 +249,37 @@ jobs:
           if [ "$delta_enabled" -eq 1 ]; then
             delta_login_confirmed=0
             for attempt in $(seq 1 30); do
-              if [ -f "$delta_out_log" ] && tail -c +$((delta_out_offset + 1)) "$delta_out_log" | grep -Fq "DELTA bot logged in as "; then
-                delta_login_confirmed=1
-                break
-              fi
-              if [ -f "$delta_error_log" ] && tail -c +$((delta_error_offset + 1)) "$delta_error_log" | grep -Eq 'TokenInvalid|An invalid token was provided'; then
-                echo "::error::Discord rejected DELTA_DISCORD_TOKEN. Update it directly in $app_dir/.env; never put it in GitHub logs or the chat."
-                pm2 stop delta-bot
-                pm2 save
-                exit 1
-              fi
+              for log in "$HOME"/.pm2/logs/delta-bot-out*.log; do
+                [ -f "$log" ] || continue
+                offset="$(awk -F '\t' -v file="$log" '$1 == file { print $2; found=1; exit } END { if (!found) print 0 }' "$delta_log_baseline")"
+                size="$(wc -c < "$log")"
+                if [ "$size" -lt "$offset" ]; then offset=0; fi
+                if tail -c +$((offset + 1)) "$log" | grep -Fq "DELTA bot logged in as "; then
+                  delta_login_confirmed=1
+                  break
+                fi
+              done
+              if [ "$delta_login_confirmed" -eq 1 ]; then break; fi
+              for log in "$HOME"/.pm2/logs/delta-bot-error*.log; do
+                [ -f "$log" ] || continue
+                offset="$(awk -F '\t' -v file="$log" '$1 == file { print $2; found=1; exit } END { if (!found) print 0 }' "$delta_log_baseline")"
+                size="$(wc -c < "$log")"
+                if [ "$size" -lt "$offset" ]; then offset=0; fi
+                if tail -c +$((offset + 1)) "$log" | grep -Eq 'TokenInvalid|An invalid token was provided'; then
+                  echo "::error::Discord rejected DELTA_DISCORD_TOKEN. Update it directly in $app_dir/.env; never put it in GitHub logs or the chat."
+                  pm2 stop delta-bot
+                  pm2 save
+                  exit 1
+                fi
+              done
               sleep 1
             done
             if [ "$delta_login_confirmed" -ne 1 ]; then
-              node - "$delta_out_log" "$delta_error_log" <<'NODE'
+              node - "$HOME"/.pm2/logs/delta-bot-out*.log "$HOME"/.pm2/logs/delta-bot-error*.log <<'NODE'
           const fs = require("node:fs");
           const text = process.argv.slice(2)
             .filter(fs.existsSync)
-            .map(path => fs.readFileSync(path, "utf8"))
+            .map(path => fs.readFileSync(path, "utf8").split(/\r?\n/).slice(-30).join("\n"))
             .join("\n");
           const signatures = [
             ["token-rejected", /TokenInvalid|invalid token/i],
