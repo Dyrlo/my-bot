@@ -258,6 +258,23 @@ jobs:
               sleep 1
             done
             if [ "$delta_login_confirmed" -ne 1 ]; then
+              node - "$delta_out_log" "$delta_error_log" <<'NODE'
+          const fs = require("node:fs");
+          const text = process.argv.slice(2)
+            .filter(fs.existsSync)
+            .map(path => fs.readFileSync(path, "utf8"))
+            .join("\n");
+          const signatures = [
+            ["token-rejected", /TokenInvalid|invalid token/i],
+            ["privileged-intent-rejected", /disallowed intents|4014/i],
+            ["network-connection-error", /ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/i],
+            ["gateway-connection-error", /WebSocket.{0,40}(error|closed|timeout)|Gateway.{0,40}(error|closed|timeout)/i],
+            ["login-call-failed", /DELTA Discord login failed/i],
+            ["required-environment-missing", /Set DELTA_(DISCORD_TOKEN|CLIENT_ID|GUILD_ID)/i]
+          ];
+          const matches = signatures.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
+          console.log(`DELTA startup diagnostic: ${matches.join(", ") || "no recognized error signature in recent logs"}`);
+          NODE
               echo "::error::The DELTA bot did not confirm a Discord login within 30 seconds. Check delta-bot PM2 logs and verify Message Content Intent is enabled."
               pm2 status
               exit 1
